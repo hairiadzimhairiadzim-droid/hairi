@@ -1,0 +1,196 @@
+
+-- HAIRI EGG STEAL V3
+-- FULL MOBILE GUI
+-- Roblox Studio Own Game
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+
+local Player = Players.LocalPlayer
+local PlayerGui = Player:WaitForChild("PlayerGui")
+
+local SpeedEnabled = false
+local ESPEnabled = false
+local AutoCollect = false
+local AutoSteal = false
+
+local SpeedValue = 25
+local DefaultSpeed = 16
+
+-- REMOVE OLD GUI
+local OldGui = PlayerGui:FindFirstChild("HAIRI_EGG_STEAL_V3")
+if OldGui then
+    OldGui:Destroy()
+end
+
+-- CREATE GUI
+local GUI = Instance.new("ScreenGui")
+GUI.Name = "HAIRI_EGG_STEAL_V3"
+GUI.ResetOnSpawn = false
+GUI.Parent = PlayerGui
+
+-- MAIN FRAME
+local Main = Instance.new("Frame")
+Main.Size = UDim2.new(0, 250, 0, 350)
+Main.Position = UDim2.new(0.05, 0, 0.25, 0)
+Main.BackgroundColor3 = Color3.fromRGB(25, 15, 40)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Draggable = true
+Main.Parent = GUI
+
+local Corner = Instance.new("UICorner")
+Corner.CornerRadius = UDim.new(0, 12)
+Corner.Parent = Main
+
+-- TITLE
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, 0, 0, 40)
+Title.BackgroundColor3 = Color3.fromRGB(130, 0, 255)
+Title.Text = "HAIRI EGG STEAL V3"
+Title.TextColor3 = Color3.new(1, 1, 1)
+Title.TextScaled = true
+Title.Font = Enum.Font.GothamBold
+Title.Parent = Main
+
+local TitleCorner = Instance.new("UICorner")
+TitleCorner.CornerRadius = UDim.new(0, 12)
+TitleCorner.Parent = Title
+
+-- STATUS
+local Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(1, -20, 0, 25)
+Status.Position = UDim2.new(0, 10, 0, 45)
+Status.BackgroundTransparency = 1
+Status.Text = "STATUS: READY"
+Status.TextColor3 = Color3.fromRGB(0, 255, 150)
+Status.TextScaled = true
+Status.Parent = Main
+
+-- BUTTON FUNCTION
+local function CreateButton(Text, Y, Callback)
+    local Button = Instance.new("TextButton")
+    Button.Size = UDim2.new(0.9, 0, 0, 35)
+    Button.Position = UDim2.new(0.05, 0, 0, Y)
+    Button.BackgroundColor3 = Color3.fromRGB(70, 30, 110)
+    Button.TextColor3 = Color3.new(1, 1, 1)
+    Button.Text = Text
+    Button.TextScaled = true
+    Button.Font = Enum.Font.GothamBold
+    Button.Parent = Main
+
+    local C = Instance.new("UICorner")
+    C.CornerRadius = UDim.new(0, 8)
+    C.Parent = Button
+
+    Button.MouseButton1Click:Connect(Callback)
+
+    return Button
+end
+
+-- AUTO STEAL TOGGLE
+local StealButton
+
+StealButton = CreateButton("AUTO STEAL: OFF", 75, function()
+    AutoSteal = not AutoSteal
+
+    StealButton.Text = AutoSteal
+        and "AUTO STEAL: ON"
+        or "AUTO STEAL: OFF"
+
+    Status.Text = "AUTO STEAL TOGGLED"
+end)
+
+-- SPEED TOGGLE
+local SpeedButton
+
+SpeedButton = CreateButton("SPEED: OFF", 115, function()
+    SpeedEnabled = not SpeedEnabled
+
+    SpeedButton.Text = SpeedEnabled
+        and "SPEED: ON"
+        or "SPEED: OFF"
+
+    Status.Text = "SPEED UPDATED"
+end)
+
+-- ESP TOGGLE
+local ESPButton
+
+ESPButton = CreateButton("ESP EGG: OFF", 155, function()
+    ESPEnabled = not ESPEnabled
+
+    ESPButton.Text = ESPEnabled
+        and "ESP EGG: ON"
+        or "ESP EGG: OFF"
+
+    Status.Text = "ESP UPDATED"
+end)
+
+-- AUTO COLLECT
+local CollectButton
+
+CollectButton = CreateButton("AUTO COLLECT: OFF", 195, function()
+    AutoCollect = not AutoCollect
+
+    CollectButton.Text = AutoCollect
+        and "AUTO COLLECT: ON"
+        or "AUTO COLLECT: OFF"
+
+    Status.Text = "COLLECT UPDATED"
+end)
+
+-- SPEED PLUS
+CreateButton("SPEED +", 235, function()
+    SpeedValue = math.clamp(SpeedValue + 5, 16, 100)
+    Status.Text = "SPEED VALUE: " .. SpeedValue
+end)
+
+-- SPEED MINUS
+CreateButton("SPEED -", 275, function()
+    SpeedValue = math.clamp(SpeedValue - 5, 16, 100)
+    Status.Text = "SPEED VALUE: " .. SpeedValue
+end)
+
+-- HIDE GUI
+CreateButton("HIDE GUI", 315, function()
+    Main.Visible = false
+end)
+
+-- SHOW GUI BUTTON
+local ShowButton = Instance.new("TextButton")
+ShowButton.Size = UDim2.new(0, 100, 0, 40)
+ShowButton.Position = UDim2.new(0, 10, 0.5, 0)
+ShowButton.BackgroundColor3 = Color3.fromRGB(130, 0, 255)
+ShowButton.Text = "OPEN HAIRI"
+ShowButton.TextColor3 = Color3.new(1, 1, 1)
+ShowButton.TextScaled = true
+ShowButton.Visible = false
+ShowButton.Parent = GUI
+
+ShowButton.MouseButton1Click:Connect(function()
+    Main.Visible = true
+    ShowButton.Visible = false
+end)
+
+-- UPDATE SPEED
+RunService.Heartbeat:Connect(function()
+    local Character = Player.Character
+    local Humanoid = Character
+        and Character:FindFirstChildOfClass("Humanoid")
+
+    if Humanoid then
+        if SpeedEnabled then
+            Humanoid.WalkSpeed = SpeedValue
+        else
+            Humanoid.WalkSpeed = DefaultSpeed
+        end
+    end
+end)
+
+-- HIDE / SHOW
+Main.ChildAdded:Connect(function()
+end)
+
+print("HAIRI EGG STEAL V3 LOADED")
+print("Player: " .. Player.Name)
