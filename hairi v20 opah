@@ -1,0 +1,921 @@
+
+--========================================================--
+-- MALAM BERSAMA OPAH V20 ULTIMATE
+-- FULL CLIENT SYSTEM
+-- GUI + SCANNER + ESP + AUTO FARM + PATHFINDING
+-- ROBLOX STUDIO
+--========================================================--
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local PathfindingService = game:GetService("PathfindingService")
+local CollectionService = game:GetService("CollectionService")
+local UserInputService = game:GetService("UserInputService")
+
+local Player = Players.LocalPlayer
+local PlayerGui = Player:WaitForChild("PlayerGui")
+
+local Remotes =
+    ReplicatedStorage:WaitForChild("OpahRemotes")
+
+local CollectRemote =
+    Remotes:WaitForChild("CollectKey")
+
+local SpeedRemote =
+    Remotes:WaitForChild("SetSprint")
+
+local StatusRemote =
+    Remotes:WaitForChild("OpahStatus")
+
+--========================================================--
+-- CONFIGURATION
+--========================================================--
+
+local CONFIG = {
+    ScanInterval = 1.5,
+    CollectDistance = 8,
+    MaxScanDistance = 10000,
+
+    SprintEnabled = false,
+    ESPEnabled = true,
+    AutoFarmEnabled = false,
+
+    SprintSpeed = 26,
+    NormalSpeed = 16,
+
+    AgentRadius = 2,
+    AgentHeight = 5,
+    WaypointSpacing = 4,
+
+    JumpEnabled = true,
+    RetryCount = 3,
+    RetryDelay = 1,
+}
+
+--========================================================--
+-- COLORS
+--========================================================--
+
+local COLORS = {
+    Yellow = Color3.fromRGB(255, 230, 0),
+    Green = Color3.fromRGB(0, 255, 100),
+    Blue = Color3.fromRGB(0, 150, 255),
+    Orange = Color3.fromRGB(255, 140, 0),
+    Red = Color3.fromRGB(255, 50, 50),
+    Default = Color3.fromRGB(255, 255, 255),
+}
+
+--========================================================--
+-- STATE
+--========================================================--
+
+local Character
+local Humanoid
+local RootPart
+
+local CurrentTarget
+local Farming = false
+local NavigationBusy = false
+local Alive = true
+
+local Highlights = {}
+local Blacklist = {}
+
+local TotalScanned = 0
+local TotalCollected = 0
+local TotalFailed = 0
+
+--========================================================--
+-- CHARACTER
+--========================================================--
+
+local function SetupCharacter()
+
+    Character = Player.Character
+        or Player.CharacterAdded:Wait()
+
+    Humanoid =
+        Character:WaitForChild("Humanoid")
+
+    RootPart =
+        Character:WaitForChild("HumanoidRootPart")
+end
+
+SetupCharacter()
+
+Player.CharacterAdded:Connect(function()
+
+    SetupCharacter()
+
+    CurrentTarget = nil
+    NavigationBusy = false
+end)
+
+--========================================================--
+-- KEY DETECTION
+--========================================================--
+
+local function GetPosition(object)
+
+    if object:IsA("BasePart") then
+        return object.Position
+    end
+
+    if object:IsA("Model") then
+        return object:GetPivot().Position
+    end
+
+    return nil
+end
+
+local function IsKey(object)
+
+    return object:IsA("BasePart")
+        or object:IsA("Model")
+end
+
+local function GetKeyFolder()
+
+    return workspace:FindFirstChild("Keys")
+end
+
+local function GetAllKeys()
+
+    local results = {}
+    local seen = {}
+
+    local folder = GetKeyFolder()
+
+    if folder then
+
+        for _, object in ipairs(folder:GetChildren()) do
+
+            if IsKey(object) then
+
+                seen[object] = true
+
+                table.insert(results, object)
+            end
+        end
+    end
+
+    for _, object in ipairs(
+        CollectionService:GetTagged("OpahKey")
+    ) do
+
+        if object:IsDescendantOf(workspace)
+            and IsKey(object)
+            and not seen[object] then
+
+            seen[object] = true
+
+            table.insert(results, object)
+        end
+    end
+
+    return results
+end
+
+--========================================================--
+-- COLOR DETECTION
+--========================================================--
+
+local function GetColor(object)
+
+    local name = string.lower(object.Name)
+
+    if string.find(name, "yellow") then
+        return COLORS.Yellow
+
+    elseif string.find(name, "green") then
+        return COLORS.Green
+
+    elseif string.find(name, "blue") then
+        return COLORS.Blue
+
+    elseif string.find(name, "orange") then
+        return COLORS.Orange
+
+    elseif string.find(name, "red") then
+        return COLORS.Red
+    end
+
+    return COLORS.Default
+end
+
+--========================================================--
+-- ESP
+--========================================================--
+
+local function CreateESP(object)
+
+    if Highlights[object] then
+        return
+    end
+
+    local highlight = Instance.new("Highlight")
+
+    highlight.Name = "OpahV20ESP"
+    highlight.Adornee = object
+
+    highlight.FillColor = GetColor(object)
+
+    highlight.OutlineColor =
+        Color3.new(1, 1, 1)
+
+    highlight.FillTransparency = 0.6
+    highlight.OutlineTransparency = 0
+
+    highlight.DepthMode =
+        Enum.HighlightDepthMode.AlwaysOnTop
+
+    highlight.Parent = object
+
+    Highlights[object] = highlight
+end
+
+local function RemoveESP(object)
+
+    if Highlights[object] then
+
+        Highlights[object]:Destroy()
+
+        Highlights[object] = nil
+    end
+end
+
+local function ClearESP()
+
+    for object, highlight in pairs(Highlights) do
+
+        if highlight then
+            highlight:Destroy()
+        end
+
+        Highlights[object] = nil
+    end
+end
+
+--========================================================--
+-- SCANNER
+--========================================================--
+
+local function ScanKeys()
+
+    local keys = GetAllKeys()
+
+    TotalScanned = #keys
+
+    if CONFIG.ESPEnabled then
+
+        for _, object in ipairs(keys) do
+            CreateESP(object)
+        end
+    end
+
+    return keys
+end
+
+--========================================================--
+-- TARGET FINDER
+--========================================================--
+
+local function FindNearestKey()
+
+    if not RootPart then
+        return nil
+    end
+
+    local nearest
+    local minDistance = CONFIG.MaxScanDistance
+
+    for _, object in ipairs(ScanKeys()) do
+
+        if object.Parent and
+            not Blacklist[object] then
+
+            local position = GetPosition(object)
+
+            if position then
+
+                local distance =
+                    (RootPart.Position - position).Magnitude
+
+                if distance < minDistance then
+
+                    minDistance = distance
+
+                    nearest = object
+                end
+            end
+        end
+    end
+
+    return nearest, minDistance
+end
+
+--========================================================--
+-- NAVIGATION
+--========================================================--
+
+local function NavigateTo(object)
+
+    if NavigationBusy then
+        return false
+    end
+
+    if not object or not object.Parent then
+        return false
+    end
+
+    NavigationBusy = true
+
+    local position = GetPosition(object)
+
+    if not position then
+        NavigationBusy = false
+        return false
+    end
+
+    local path = PathfindingService:CreatePath({
+
+        AgentRadius = CONFIG.AgentRadius,
+        AgentHeight = CONFIG.AgentHeight,
+
+        AgentCanJump = CONFIG.JumpEnabled,
+        AgentCanClimb = true,
+
+        WaypointSpacing = CONFIG.WaypointSpacing
+    })
+
+    local success = pcall(function()
+
+        path:ComputeAsync(
+            RootPart.Position,
+            position
+        )
+    end)
+
+    if success and
+        path.Status == Enum.PathStatus.Success then
+
+        local waypoints = path:GetWaypoints()
+
+        for _, waypoint in ipairs(waypoints) do
+
+            if not Farming then
+                break
+            end
+
+            if not object.Parent then
+                break
+            end
+
+            if Humanoid.Health <= 0 then
+                break
+            end
+
+            if waypoint.Action ==
+                Enum.PathWaypointAction.Jump then
+
+                Humanoid.Jump = true
+            end
+
+            Humanoid:MoveTo(waypoint.Position)
+
+            local reached =
+                Humanoid.MoveToFinished:Wait()
+
+            if not reached then
+                break
+            end
+        end
+    end
+
+    NavigationBusy = false
+
+    return true
+end
+
+--========================================================--
+-- COLLECTION
+--========================================================--
+
+local function CollectKey(object)
+
+    if not object or not object.Parent then
+        return false
+    end
+
+    local position = GetPosition(object)
+
+    if not position then
+        return false
+    end
+
+    local distance =
+        (RootPart.Position - position).Magnitude
+
+    if distance > CONFIG.CollectDistance then
+        return false
+    end
+
+    local success, result, message = pcall(function()
+
+        return CollectRemote:InvokeServer(object)
+    end)
+
+    if success and result then
+
+        TotalCollected += 1
+
+        RemoveESP(object)
+
+        return true
+    end
+
+    TotalFailed += 1
+
+    return false
+end
+
+--========================================================--
+-- AUTO FARM
+--========================================================--
+
+local function FarmTarget(object)
+
+    if not object then
+        return false
+    end
+
+    for attempt = 1, CONFIG.RetryCount do
+
+        if not Farming then
+            return false
+        end
+
+        if not object.Parent then
+            return true
+        end
+
+        NavigateTo(object)
+
+        if not Farming then
+            return false
+        end
+
+        local position = GetPosition(object)
+
+        if position then
+
+            local distance =
+                (RootPart.Position - position).Magnitude
+
+            if distance <= CONFIG.CollectDistance then
+
+                local collected = CollectKey(object)
+
+                if collected then
+                    return true
+                end
+            end
+        end
+
+        task.wait(CONFIG.RetryDelay)
+    end
+
+    Blacklist[object] = true
+
+    return false
+end
+
+--========================================================--
+-- GUI CORE
+--========================================================--
+
+local GUI = Instance.new("ScreenGui")
+
+GUI.Name = "OpahV20Ultimate"
+GUI.ResetOnSpawn = false
+GUI.Parent = PlayerGui
+
+local Main = Instance.new("Frame")
+
+Main.Size = UDim2.new(0, 310, 0, 420)
+
+Main.Position =
+    UDim2.new(0.04, 0, 0.22, 0)
+
+Main.BackgroundColor3 =
+    Color3.fromRGB(18, 22, 32)
+
+Main.BorderSizePixel = 0
+Main.Active = true
+
+Main.Parent = GUI
+
+local Corner = Instance.new("UICorner")
+
+Corner.CornerRadius =
+    UDim.new(0, 12)
+
+Corner.Parent = Main
+
+--========================================================--
+-- DRAG SYSTEM
+--========================================================--
+
+local Dragging = false
+local DragStart
+local StartPosition
+
+Main.InputBegan:Connect(function(input)
+
+    if input.UserInputType ==
+        Enum.UserInputType.MouseButton1
+        or input.UserInputType ==
+        Enum.UserInputType.Touch then
+
+        Dragging = true
+
+        DragStart = input.Position
+
+        StartPosition = Main.Position
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+
+    if not Dragging then
+        return
+    end
+
+    if input.UserInputType ==
+        Enum.UserInputType.MouseMovement
+        or input.UserInputType ==
+        Enum.UserInputType.Touch then
+
+        local delta =
+            input.Position - DragStart
+
+        Main.Position = UDim2.new(
+
+            StartPosition.X.Scale,
+
+            StartPosition.X.Offset + delta.X,
+
+            StartPosition.Y.Scale,
+
+            StartPosition.Y.Offset + delta.Y
+        )
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+
+    if input.UserInputType ==
+        Enum.UserInputType.MouseButton1
+        or input.UserInputType ==
+        Enum.UserInputType.Touch then
+
+        Dragging = false
+    end
+end)
+
+--========================================================--
+-- HEADER
+--========================================================--
+
+local Header = Instance.new("TextLabel")
+
+Header.Size = UDim2.new(1, 0, 0, 42)
+
+Header.BackgroundColor3 =
+    Color3.fromRGB(35, 45, 65)
+
+Header.Text =
+    "MALAM BERSAMA OPAH V20"
+
+Header.TextColor3 =
+    Color3.fromRGB(255, 220, 0)
+
+Header.Font = Enum.Font.GothamBold
+Header.TextScaled = true
+
+Header.Parent = Main
+
+--========================================================--
+-- STATUS
+--========================================================--
+
+local Status = Instance.new("TextLabel")
+
+Status.Size = UDim2.new(1, -20, 0, 30)
+
+Status.Position =
+    UDim2.new(0, 10, 0, 48)
+
+Status.BackgroundTransparency = 1
+
+Status.Text =
+    "STATUS: READY"
+
+Status.TextColor3 =
+    Color3.new(1, 1, 1)
+
+Status.TextScaled = true
+Status.Font = Enum.Font.Gotham
+
+Status.Parent = Main
+
+local TargetLabel = Instance.new("TextLabel")
+
+TargetLabel.Size = UDim2.new(1, -20, 0, 25)
+
+TargetLabel.Position =
+    UDim2.new(0, 10, 0, 78)
+
+TargetLabel.BackgroundTransparency = 1
+
+TargetLabel.Text =
+    "TARGET: NONE"
+
+TargetLabel.TextColor3 =
+    Color3.fromRGB(100, 200, 255)
+
+TargetLabel.TextScaled = true
+TargetLabel.Font = Enum.Font.Gotham
+
+TargetLabel.Parent = Main
+
+local StatsLabel = Instance.new("TextLabel")
+
+StatsLabel.Size = UDim2.new(1, -20, 0, 25)
+
+StatsLabel.Position =
+    UDim2.new(0, 10, 0, 103)
+
+StatsLabel.BackgroundTransparency = 1
+
+StatsLabel.Text =
+    "SCAN: 0 | COLLECT: 0"
+
+StatsLabel.TextColor3 =
+    Color3.fromRGB(150, 255, 150)
+
+StatsLabel.TextScaled = true
+StatsLabel.Font = Enum.Font.Gotham
+
+StatsLabel.Parent = Main
+
+--========================================================--
+-- BUTTON CREATOR
+--========================================================--
+
+local function CreateButton(text, y, callback)
+
+    local button = Instance.new("TextButton")
+
+    button.Size =
+        UDim2.new(1, -20, 0, 38)
+
+    button.Position =
+        UDim2.new(0, 10, 0, y)
+
+    button.BackgroundColor3 =
+        Color3.fromRGB(45, 50, 70)
+
+    button.TextColor3 =
+        Color3.new(1, 1, 1)
+
+    button.Text = text
+
+    button.TextScaled = true
+
+    button.Font = Enum.Font.GothamBold
+
+    button.Parent = Main
+
+    local corner = Instance.new("UICorner")
+
+    corner.CornerRadius =
+        UDim.new(0, 8)
+
+    corner.Parent = button
+
+    button.Activated:Connect(callback)
+
+    return button
+end
+
+--========================================================--
+-- BUTTONS
+--========================================================--
+
+local FarmButton
+
+FarmButton = CreateButton(
+    "AUTO FARM: OFF",
+    140,
+    function()
+
+        Farming = not Farming
+
+        CONFIG.AutoFarmEnabled = Farming
+
+        FarmButton.Text =
+            Farming and "AUTO FARM: ON"
+            or "AUTO FARM: OFF"
+
+        Status.Text =
+            Farming and "STATUS: FARMING"
+            or "STATUS: STOPPED"
+    end
+)
+
+local ESPButton
+
+ESPButton = CreateButton(
+    "ESP: ON",
+    185,
+    function()
+
+        CONFIG.ESPEnabled =
+            not CONFIG.ESPEnabled
+
+        ESPButton.Text =
+            CONFIG.ESPEnabled and "ESP: ON"
+            or "ESP: OFF"
+
+        if not CONFIG.ESPEnabled then
+            ClearESP()
+        else
+            ScanKeys()
+        end
+    end
+)
+
+local SpeedButton
+
+SpeedButton = CreateButton(
+    "SPRINT: OFF",
+    230,
+    function()
+
+        CONFIG.SprintEnabled =
+            not CONFIG.SprintEnabled
+
+        SpeedRemote:FireServer(
+            CONFIG.SprintEnabled
+        )
+
+        SpeedButton.Text =
+            CONFIG.SprintEnabled and "SPRINT: ON"
+            or "SPRINT: OFF"
+    end
+)
+
+CreateButton(
+    "SCAN KEYS",
+    275,
+    function()
+
+        local keys = ScanKeys()
+
+        Status.Text =
+            "KEYS FOUND: " .. #keys
+    end
+)
+
+CreateButton(
+    "TARGET NEAREST",
+    320,
+    function()
+
+        local object, distance =
+            FindNearestKey()
+
+        CurrentTarget = object
+
+        if object then
+
+            TargetLabel.Text =
+                "TARGET: " .. object.Name
+
+            Status.Text =
+                "DISTANCE: " ..
+                math.floor(distance)
+        else
+
+            TargetLabel.Text =
+                "TARGET: NONE"
+
+            Status.Text =
+                "NO KEY FOUND"
+        end
+    end
+)
+
+CreateButton(
+    "CLOSE GUI",
+    365,
+    function()
+
+        Farming = false
+        Alive = false
+
+        SpeedRemote:FireServer(false)
+
+        ClearESP()
+
+        GUI:Destroy()
+    end
+)
+
+--========================================================--
+-- SERVER STATUS
+--========================================================--
+
+StatusRemote.OnClientEvent:Connect(function(
+    eventName,
+    message
+)
+
+    if eventName == "COLLECTED" then
+
+        Status.Text =
+            "STATUS: " .. tostring(message)
+    end
+end)
+
+--========================================================--
+-- MAIN AUTO FARM LOOP
+--========================================================--
+
+task.spawn(function()
+
+    while Alive do
+
+        task.wait(CONFIG.ScanInterval)
+
+        if not Character or
+            not Humanoid or
+            not RootPart then
+
+            continue
+        end
+
+        if Humanoid.Health <= 0 then
+            continue
+        end
+
+        ScanKeys()
+
+        StatsLabel.Text =
+            "SCAN: " .. TotalScanned ..
+            " | COLLECT: " .. TotalCollected
+
+        if Farming then
+
+            local object, distance =
+                FindNearestKey()
+
+            if object then
+
+                CurrentTarget = object
+
+                TargetLabel.Text =
+                    "TARGET: " .. object.Name
+
+                Status.Text =
+                    "AUTO FARM: ACTIVE"
+
+                FarmTarget(object)
+
+            else
+
+                CurrentTarget = nil
+
+                TargetLabel.Text =
+                    "TARGET: NONE"
+
+                Status.Text =
+                    "NO KEYS AVAILABLE"
+            end
+        end
+    end
+end)
+
+--========================================================--
+-- CLEANUP
+--========================================================--
+
+Player.CharacterRemoving:Connect(function()
+
+    Farming = false
+
+    CurrentTarget = nil
+end)
+
+print("[OPAH V20] CLIENT SYSTEM ONLINE")
